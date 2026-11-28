@@ -12,7 +12,7 @@ android.permissions = android.permission.BLUETOOTH, android.permission.BLUETOOTH
 
 android.api = 34
 android.minapi = 24
-android.ndk = 25b
+android.ndk = 27b
 android.buildtools = 34.0.0
 
 android.accept_sdk_license = True
