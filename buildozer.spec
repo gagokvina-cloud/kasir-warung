@@ -10,10 +10,10 @@ requirements = python3==3.10.11,hostpython3==3.10.11,kivy==2.3.0,pyjnius,android
 
 android.permissions = android.permission.BLUETOOTH, android.permission.BLUETOOTH_ADMIN, android.permission.BLUETOOTH_SCAN, android.permission.BLUETOOTH_CONNECT, android.permission.ACCESS_FINE_LOCATION, android.permission.ACCESS_COARSE_LOCATION, android.permission.WRITE_EXTERNAL_STORAGE, android.permission.READ_EXTERNAL_STORAGE
 
-android.api = 33
+android.api = 34
 android.minapi = 24
 android.ndk = 25b
-android.buildtools = 33.0.2
+android.buildtools = 34.0.0
 
 android.accept_sdk_license = True
 
