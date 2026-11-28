@@ -34,15 +34,22 @@ jobs:
           sudo rm -rf /opt/hostedtoolcache/CodeQL
           sudo apt-get clean
 
-      # FIX #1: libtinfo.so.5 yang dibutuhkan p4a
+      # 👇 FIX A: Swap 8GB — mencegah OOM kill saat compile Python
+      - name: Add 8GB swap space
+        run: |
+          sudo fallocate -l 8G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=8192
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          echo "=== Memory setelah swap ==="
+          free -h
+
       - name: Fix libtinfo.so.5 symlink
         run: |
           sudo ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 \
                      /lib/x86_64-linux-gnu/libtinfo.so.5 || true
           sudo ldconfig
-          ls -la /lib/x86_64-linux-gnu/libtinfo.so.*
 
-      # FIX #2: JAVA_HOME eksplisit untuk sdkmanager & gradle
       - name: Set Java 17 as default
         run: |
           set -e
@@ -52,24 +59,17 @@ jobs:
           fi
           if [ -z "$JDK17" ] || [ ! -d "$JDK17" ]; then
             echo "FATAL: JDK 17 tidak ditemukan"
-            ls -la /usr/lib/jvm/
             exit 1
           fi
           echo "JAVA_HOME=$JDK17" >> $GITHUB_ENV
           echo "$JDK17/bin" >> $GITHUB_PATH
-          export JAVA_HOME=$JDK17
-          export PATH=$JDK17/bin:$PATH
           java -version 2>&1
 
-      # FIX #3: SDK manual + PATH lokal + full path sdkmanager
       - name: Install Android SDK manually
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
           set -e
-          echo "=== JAVA_HOME ==="
-          echo "$JAVA_HOME"
-
           SDK_DIR=$HOME/.buildozer/android/platform/android-sdk
           mkdir -p $SDK_DIR/cmdline-tools
           cd /tmp
@@ -78,16 +78,13 @@ jobs:
           unzip -q commandlinetools-linux-11076708_latest.zip -d $SDK_DIR/cmdline-tools
           mv $SDK_DIR/cmdline-tools/cmdline-tools $SDK_DIR/cmdline-tools/latest
 
-          # Symlink agar Buildozer deteksi "SDK sudah terpasang"
           mkdir -p $SDK_DIR/tools/bin
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/sdkmanager $SDK_DIR/tools/bin/sdkmanager
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/avdmanager $SDK_DIR/tools/bin/avdmanager
 
-          # FIX: export PATH lokal + full path
           export PATH=$SDK_DIR/cmdline-tools/latest/bin:$JAVA_HOME/bin:$PATH
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
 
-          echo "=== Verifikasi sdkmanager ==="
           ls -la "$SDKMANAGER"
           "$SDKMANAGER" --version
 
@@ -95,10 +92,8 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "$SDK_DIR/cmdline-tools/latest/bin" >> $GITHUB_PATH
 
-          # Accept semua lisensi (printf > yes, hindari broken pipe)
           printf 'y\ny\ny\ny\ny\ny\ny\n' | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
-          # Install semua paket yang mungkin diminta p4a
           "$SDKMANAGER" --sdk_root=$SDK_DIR \
             "platform-tools" \
             "platforms;android-33" \
@@ -106,12 +101,10 @@ jobs:
             "build-tools;34.0.0" \
             "build-tools;37.0.0"
 
-          echo "=== Verifikasi SDK ==="
-          ls -la $SDK_DIR/build-tools/
-          ls -la $SDK_DIR/platforms/
+          ls $SDK_DIR/build-tools/
+          ls $SDK_DIR/platforms/
           find $SDK_DIR/build-tools -name aidl -type f
 
-      # FIX #4: Cache Buildozer global dir untuk build berikutnya
       - name: Cache Buildozer global
         uses: actions/cache@v4
         with:
@@ -127,10 +120,13 @@ jobs:
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
+      # 👇 set -o pipefail wajib — agar exit code buildozer tidak hilang
       - name: Build APK
         env:
           BUILDOZER_WARN_ON_ROOT: 0
-        run: buildozer -v android debug 2>&1 | tee buildozer_full.log
+        run: |
+          set -o pipefail
+          buildozer -v android debug 2>&1 | tee buildozer_full.log
 
       - name: Upload APK artifact
         if: success()
@@ -140,7 +136,6 @@ jobs:
           path: bin/*.apk
           retention-days: 30
 
-      # FIX #5: Upload log lengkap agar bisa diagnosa kalau gagal
       - name: Upload build log (always)
         if: always()
         uses: actions/upload-artifact@v4
@@ -148,16 +143,18 @@ jobs:
           name: buildozer-log
           path: buildozer_full.log
           retention-days: 7
+          if-no-files-found: warn
 
       - name: Debug (jika build gagal)
         if: failure()
         continue-on-error: true
         run: |
           SDK_DIR=$HOME/.buildozer/android/platform/android-sdk
+          echo "=== Memory ==="; free -h
+          echo "=== Disk ==="; df -h
+          echo "=== dmesg OOM check ==="; sudo dmesg | grep -i "killed process" | tail -5 || echo "tidak ada OOM"
           echo "=== bin/ ==="; ls -la bin/ 2>/dev/null || echo "kosong"
           echo "=== build-tools ==="; ls $SDK_DIR/build-tools/ 2>/dev/null
-          echo "=== platforms ==="; ls $SDK_DIR/platforms/ 2>/dev/null
           echo "=== NDK ==="; ls $HOME/.buildozer/android/platform/ 2>/dev/null | grep -i ndk
-          echo "=== Python compiled ==="; ls $HOME/.buildozer/android/platform/build-*/dists/ 2>/dev/null || echo "belum ada"
-          echo "=== 50 baris terakhir buildozer ==="
-          tail -50 buildozer_full.log 2>/dev/null || echo "log tidak ada"
+          echo "=== 200 baris terakhir ==="
+          tail -200 buildozer_full.log 2>/dev/null || echo "log tidak ada"
