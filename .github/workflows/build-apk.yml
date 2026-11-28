@@ -25,8 +25,8 @@ jobs:
         with:
           command: android debug
           buildozer_version: stable
-          image: kivy/buildozer:stable
-          pull_image: false
+          image: kivy/buildozer:stable        # 👈 kunci perbaikan
+          pull_image: false                   # 👈 pakai image yang sudah di-pull
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
