@@ -8,7 +8,7 @@ on:
 jobs:
   build-android:
     name: Build APK for Android
-    runs-on: ubuntu-22.04        # 👈 KUNCI PERBAIKAN: pin ke 22.04
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
@@ -28,12 +28,34 @@ jobs:
             libncurses5-dev libncursesw5-dev libtinfo5 \
             cmake libffi-dev libssl-dev
 
+      # 👇 STEP 1: Terima lisensi SDK di lokasi Buildozer
+      - name: Pre-create buildozer SDK license files
+        run: |
+          mkdir -p $HOME/.android
+          touch $HOME/.android/repositories.cfg
+          mkdir -p $HOME/.buildozer/android/platform/android-sdk/licenses
+          cat > $HOME/.buildozer/android/platform/android-sdk/licenses/android-sdk-license <<'EOF'
+          24333f8a63b6825ea9c5514f83c2829b004d1fee
+          84831b9409646a918e30573bab4c9c91346d8abd
+          8933bad161af4178b1185d1a37fbf41ea5269c55
+          d56f5187479451eabf01fb78af6dfcb131a6481e
+          EOF
+          cp $HOME/.buildozer/android/platform/android-sdk/licenses/android-sdk-license \
+             $HOME/.android/licenses/android-sdk-license
+
+      # 👇 STEP 2: Terima lisensi di system SDK (untuk safety)
+      - name: Accept system Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
       - name: Install Buildozer & Cython
         run: |
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
       - name: Build APK with Buildozer
+        env:
+          BUILDOZER_WARN_ON_ROOT: 0
         run: buildozer android debug
 
       - name: Upload APK artifact
@@ -42,3 +64,14 @@ jobs:
           name: kasirwarung-apk
           path: bin/*.apk
           retention-days: 30
+
+      - name: Debug (jika build gagal)
+        if: failure()
+        continue-on-error: true
+        run: |
+          echo "=== Cek bin/ ==="
+          ls -la bin/ 2>/dev/null || echo "bin/ tidak ada"
+          echo "=== Cek lisensi ==="
+          ls -la $HOME/.buildozer/android/platform/android-sdk/licenses/ 2>/dev/null || echo "lisensi tidak ada"
+          echo "=== Cek build-tools ==="
+          ls -la $HOME/.buildozer/android/platform/android-sdk/build-tools/ 2>/dev/null || echo "build-tools tidak ada"
