@@ -16,12 +16,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Pull Buildozer stable image
+        run: docker pull kivy/buildozer:stable
+
       - name: Build with Buildozer
         uses: ArtemSBulgakov/buildozer-action@v1
         id: buildozer
         with:
           command: android debug
           buildozer_version: stable
+          image: kivy/buildozer:stable
+          pull_image: false
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
