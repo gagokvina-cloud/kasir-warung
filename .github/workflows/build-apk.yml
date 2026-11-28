@@ -34,7 +34,6 @@ jobs:
           sudo rm -rf /opt/hostedtoolcache/CodeQL
           sudo apt-get clean
 
-      # 👇 BUG FIX: verifikasi JDK 17 ada, gagal cepat kalau tidak
       - name: Set Java 17 as default
         run: |
           set -e
@@ -43,7 +42,7 @@ jobs:
             JDK17=$(ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1)
           fi
           if [ -z "$JDK17" ] || [ ! -d "$JDK17" ]; then
-            echo "FATAL: JDK 17 tidak ditemukan di /usr/lib/jvm/"
+            echo "FATAL: JDK 17 tidak ditemukan"
             ls -la /usr/lib/jvm/
             exit 1
           fi
@@ -51,17 +50,16 @@ jobs:
           echo "$JDK17/bin" >> $GITHUB_PATH
           export JAVA_HOME=$JDK17
           export PATH=$JDK17/bin:$PATH
-          echo "=== Java version ==="
           java -version 2>&1
           javac -version 2>&1
 
-      # 👇 BUG FIX: pakai env: JAVA_HOME (bukan ${{ }} di tengah step)
+      # 👇 KUNCI PERBAIKAN: export PATH lokal + full path ke sdkmanager
       - name: Install Android SDK manually
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
           set -e
-          echo "=== JAVA_HOME saat sdkmanager ==="
+          echo "=== JAVA_HOME ==="
           echo "$JAVA_HOME"
           java -version 2>&1
 
@@ -73,26 +71,38 @@ jobs:
           unzip -q commandlinetools-linux-11076708_latest.zip -d $SDK_DIR/cmdline-tools
           mv $SDK_DIR/cmdline-tools/cmdline-tools $SDK_DIR/cmdline-tools/latest
 
-          # Buat symlink agar Buildozer mendeteksi "SDK sudah terpasang"
+          # Symlink agar Buildozer mendeteksi "SDK sudah terpasang"
           mkdir -p $SDK_DIR/tools/bin
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/sdkmanager $SDK_DIR/tools/bin/sdkmanager
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/avdmanager $SDK_DIR/tools/bin/avdmanager
 
+          # 👇 PERBAIKAN UTAMA: export PATH di step yang sama
+          export PATH=$SDK_DIR/cmdline-tools/latest/bin:$JAVA_HOME/bin:$PATH
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+
+          # Verifikasi dulu — gagal cepat kalau ada masalah
+          echo "=== Verifikasi sdkmanager ==="
+          echo "Path: $SDKMANAGER"
+          ls -la "$SDKMANAGER"
+          "$SDKMANAGER" --version
+
+          # Ekspor env untuk step berikutnya (Buildozer & Gradle)
           echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "$SDK_DIR/cmdline-tools/latest/bin" >> $GITHUB_PATH
 
-          # Terima semua lisensi (7x y untuk berjaga-jaga)
-          printf 'y\ny\ny\ny\ny\ny\ny\n' | sdkmanager --licenses > /dev/null 2>&1 || true
+          # Terima semua lisensi (printf > yes — tidak broken pipe)
+          printf 'y\ny\ny\ny\ny\ny\ny\n' | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
           # Install paket yang dibutuhkan (34 DAN 37 untuk safety net)
-          sdkmanager --sdk_root=$SDK_DIR \
+          "$SDKMANAGER" --sdk_root=$SDK_DIR \
             "platform-tools" \
             "platforms;android-33" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "build-tools;37.0.0"
 
+          # Verifikasi hasil
           echo "=== Verifikasi SDK ==="
           echo "--- build-tools ---"
           ls -la $SDK_DIR/build-tools/
@@ -100,8 +110,8 @@ jobs:
           ls -la $SDK_DIR/platforms/
           echo "--- platform-tools (head) ---"
           ls $SDK_DIR/platform-tools/ | head -5
-          echo "--- tools/bin ---"
-          ls -la $SDK_DIR/tools/bin/
+          echo "--- aidl (yang sebelumnya bikin gagal) ---"
+          find $SDK_DIR/build-tools -name aidl -type f
 
       - name: Install Buildozer & Cython
         run: |
@@ -131,4 +141,5 @@ jobs:
           echo "=== build-tools ==="; ls -la $SDK_DIR/build-tools/ 2>/dev/null || echo "tidak ada"
           echo "=== platforms ==="; ls -la $SDK_DIR/platforms/ 2>/dev/null || echo "tidak ada"
           echo "=== platform-tools ==="; ls $SDK_DIR/platform-tools/ 2>/dev/null | head -5 || echo "tidak ada"
-          echo "=== NDK ==="; ls -la $HOME/.buildozer/android/platform/ 2>/dev/null | grep -i ndk || echo "tidak ada"
+          echo "=== aidl ==="; find $SDK_DIR -name aidl -type f 2>/dev/null || echo "tidak ada"
+          echo "=== NDK ==="; ls $HOME/.buildozer/android/platform/ 2>/dev/null | grep -i ndk || echo "tidak ada"
