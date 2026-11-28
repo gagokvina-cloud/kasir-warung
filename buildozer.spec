@@ -13,10 +13,8 @@ android.permissions = android.permission.BLUETOOTH, android.permission.BLUETOOTH
 android.api = 33
 android.minapi = 24
 android.ndk = 25b
-android.sdk = 24
-android.buildtools = 30.0.3
+android.buildtools = 33.0.2
 
-# 👇 TAMBAHKAN BARIS INI
 android.accept_sdk_license = True
 
 p4a.branch = develop
