@@ -16,34 +16,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Pull Buildozer stable image
-        run: docker pull kivy/buildozer:stable
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get clean
 
-      - name: Build with Buildozer
-        uses: ArtemSBulgakov/buildozer-action@v1
-        id: buildozer
+      - name: Cache buildozer global dir
+        uses: actions/cache@v4
         with:
-          command: android debug
-          buildozer_version: stable
-          image: kivy/buildozer:stable        # 👈 kunci perbaikan
-          pull_image: false                   # 👈 pakai image yang sudah di-pull
+          path: ~/.buildozer
+          key: buildozer-${{ hashFiles('buildozer.spec') }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ hashFiles('buildozer.spec') }}
+
+      - name: Build APK (docker run langsung)
+        run: |
+          docker run --rm \
+            -v "$PWD":/home/user/hostcwd \
+            -v "$HOME/.buildozer":/home/user/.buildozer \
+            -v "$HOME/.cache":/home/user/.cache \
+            -e BUILDOZER_WARN_ON_ROOT=0 \
+            kivy/buildozer:2023.09.26 \
+            android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: kasirwarung-apk
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: bin/*.apk
           retention-days: 30
 
-      - name: Debug Gradle (jika build gagal)
+      - name: Debug (jika build gagal)
         if: failure()
         continue-on-error: true
         run: |
-          echo "=== Mencari folder dist ==="
-          find .buildozer -name "gradlew" -type f 2>/dev/null | head -5
-          DIST_DIR=$(find .buildozer -type d -name "dists" 2>/dev/null | head -1)
-          if [ -n "$DIST_DIR" ]; then
-            APP_DIR=$(find "$DIST_DIR" -maxdepth 1 -type d | tail -1)
-            echo "=== Gradle info di $APP_DIR ==="
-            cd "$APP_DIR" && ./gradlew assembleDebug --stacktrace --info 2>&1 | tail -250
-          fi
+          echo "=== Cek bin/ ==="
+          ls -la bin/ 2>/dev/null || echo "bin/ tidak ada"
+          echo "=== Cek .buildozer/ ==="
+          ls -la .buildozer/ 2>/dev/null || echo ".buildozer/ tidak ada"
+          echo "=== Log buildozer terakhir ==="
+          find .buildozer -name "*.log" -type f 2>/dev/null | head -5
