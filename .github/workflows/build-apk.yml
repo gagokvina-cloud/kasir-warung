@@ -8,7 +8,7 @@ on:
 jobs:
   build-android:
     name: Build APK for Android
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04        # 👈 KUNCI PERBAIKAN: pin ke 22.04
 
     steps:
       - name: Checkout repository
