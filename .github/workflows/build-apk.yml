@@ -68,31 +68,21 @@ jobs:
           SDK_DIR=$HOME/.buildozer/android/platform/android-sdk
           mkdir -p $SDK_DIR/cmdline-tools
           cd /tmp
-
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q commandlinetools-linux-11076708_latest.zip -d $SDK_DIR/cmdline-tools
           mv $SDK_DIR/cmdline-tools/cmdline-tools $SDK_DIR/cmdline-tools/latest
-
           mkdir -p $SDK_DIR/tools/bin
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/sdkmanager $SDK_DIR/tools/bin/sdkmanager
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/avdmanager $SDK_DIR/tools/bin/avdmanager
-
           export PATH=$SDK_DIR/cmdline-tools/latest/bin:$JAVA_HOME/bin:$PATH
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-
           "$SDKMANAGER" --version
-
           echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "$SDK_DIR/cmdline-tools/latest/bin" >> $GITHUB_PATH
-
           printf 'y\ny\ny\ny\ny\ny\ny\n' | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-
           "$SDKMANAGER" --sdk_root=$SDK_DIR \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
-
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
           ls $SDK_DIR/build-tools/
           ls $SDK_DIR/platforms/
 
@@ -111,7 +101,6 @@ jobs:
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
-      # 👇 FIX KUNCI: override semua env var NDK yang menunjuk ke sistem NDK
       - name: Build APK
         env:
           BUILDOZER_WARN_ON_ROOT: 0
@@ -122,10 +111,8 @@ jobs:
           ANDROIDNDK: $HOME/.buildozer/android/platform/android-ndk-r28c
         run: |
           set -o pipefail
-          echo "=== Env NDK yang dipakai ==="
+          echo "=== Env NDK ==="
           echo "ANDROIDNDK=$ANDROIDNDK"
-          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
-          ls -la $ANDROID_NDK_ROOT | head -5 || echo "NDK belum ada — akan di-download buildozer"
           buildozer -v android debug 2>&1 | tee buildozer_full.log
 
       - name: Upload APK artifact
@@ -145,23 +132,18 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      # 👇 Debug lebih informatif — cari error asli
       - name: Debug (jika build gagal)
         if: failure()
         continue-on-error: true
         run: |
-          echo "=== Memory ==="; free -h
-          echo "=== Disk ==="; df -h /
-          echo "=== OOM check ==="; sudo dmesg | grep -i "killed process" | tail -3 || echo "tidak ada OOM"
           echo "=== bin/ ==="; ls -la bin/ 2>/dev/null || echo "kosong"
-          echo "=== 500 baris terakhir sebelum Command failed ==="
+          echo "=== 300 baris sebelum error ==="
           if [ -f buildozer_full.log ]; then
             LINE=$(grep -n "Command failed" buildozer_full.log | tail -1 | cut -d: -f1)
             if [ -n "$LINE" ]; then
-              START=$((LINE - 500))
-              [ $START -lt 1 ] && START=1
+              START=$((LINE - 300)); [ $START -lt 1 ] && START=1
               sed -n "${START},${LINE}p" buildozer_full.log
             else
-              tail -500 buildozer_full.log
+              tail -300 buildozer_full.log
             fi
           fi
