@@ -1,0 +1,44 @@
+name: Build Kivy APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build APK for Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build with Buildozer
+        uses: ArtemSBulgakov/buildozer-action@v1
+        id: buildozer
+        with:
+          command: android debug
+          buildozer_version: stable
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasirwarung-apk
+          path: ${{ steps.buildozer.outputs.filename }}
+          retention-days: 30
+
+      - name: Debug Gradle (jika build gagal)
+        if: failure()
+        continue-on-error: true
+        run: |
+          echo "=== Mencari folder dist ==="
+          find .buildozer -name "gradlew" -type f 2>/dev/null | head -5
+          DIST_DIR=$(find .buildozer -type d -name "dists" 2>/dev/null | head -1)
+          if [ -n "$DIST_DIR" ]; then
+            APP_DIR=$(find "$DIST_DIR" -maxdepth 1 -type d | tail -1)
+            echo "=== Gradle info di $APP_DIR ==="
+            cd "$APP_DIR" && ./gradlew assembleDebug --stacktrace --info 2>&1 | tail -250
+          fi
