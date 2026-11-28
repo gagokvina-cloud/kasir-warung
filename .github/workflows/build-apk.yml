@@ -26,7 +26,7 @@ jobs:
             git zip unzip openjdk-17-jdk python3-pip \
             autoconf libtool pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo5 \
-            cmake libffi-dev libssl-dev wget
+            cmake libffi-dev libssl-dev wget libtool-bin
 
       - name: Free disk space
         run: |
@@ -34,6 +34,15 @@ jobs:
           sudo rm -rf /opt/hostedtoolcache/CodeQL
           sudo apt-get clean
 
+      # FIX #1: libtinfo.so.5 yang dibutuhkan p4a
+      - name: Fix libtinfo.so.5 symlink
+        run: |
+          sudo ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 \
+                     /lib/x86_64-linux-gnu/libtinfo.so.5 || true
+          sudo ldconfig
+          ls -la /lib/x86_64-linux-gnu/libtinfo.so.*
+
+      # FIX #2: JAVA_HOME eksplisit untuk sdkmanager & gradle
       - name: Set Java 17 as default
         run: |
           set -e
@@ -51,9 +60,8 @@ jobs:
           export JAVA_HOME=$JDK17
           export PATH=$JDK17/bin:$PATH
           java -version 2>&1
-          javac -version 2>&1
 
-      # 👇 KUNCI PERBAIKAN: export PATH lokal + full path ke sdkmanager
+      # FIX #3: SDK manual + PATH lokal + full path sdkmanager
       - name: Install Android SDK manually
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
@@ -61,7 +69,6 @@ jobs:
           set -e
           echo "=== JAVA_HOME ==="
           echo "$JAVA_HOME"
-          java -version 2>&1
 
           SDK_DIR=$HOME/.buildozer/android/platform/android-sdk
           mkdir -p $SDK_DIR/cmdline-tools
@@ -71,30 +78,27 @@ jobs:
           unzip -q commandlinetools-linux-11076708_latest.zip -d $SDK_DIR/cmdline-tools
           mv $SDK_DIR/cmdline-tools/cmdline-tools $SDK_DIR/cmdline-tools/latest
 
-          # Symlink agar Buildozer mendeteksi "SDK sudah terpasang"
+          # Symlink agar Buildozer deteksi "SDK sudah terpasang"
           mkdir -p $SDK_DIR/tools/bin
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/sdkmanager $SDK_DIR/tools/bin/sdkmanager
           ln -sf $SDK_DIR/cmdline-tools/latest/bin/avdmanager $SDK_DIR/tools/bin/avdmanager
 
-          # 👇 PERBAIKAN UTAMA: export PATH di step yang sama
+          # FIX: export PATH lokal + full path
           export PATH=$SDK_DIR/cmdline-tools/latest/bin:$JAVA_HOME/bin:$PATH
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
 
-          # Verifikasi dulu — gagal cepat kalau ada masalah
           echo "=== Verifikasi sdkmanager ==="
-          echo "Path: $SDKMANAGER"
           ls -la "$SDKMANAGER"
           "$SDKMANAGER" --version
 
-          # Ekspor env untuk step berikutnya (Buildozer & Gradle)
           echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "$SDK_DIR/cmdline-tools/latest/bin" >> $GITHUB_PATH
 
-          # Terima semua lisensi (printf > yes — tidak broken pipe)
+          # Accept semua lisensi (printf > yes, hindari broken pipe)
           printf 'y\ny\ny\ny\ny\ny\ny\n' | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
-          # Install paket yang dibutuhkan (34 DAN 37 untuk safety net)
+          # Install semua paket yang mungkin diminta p4a
           "$SDKMANAGER" --sdk_root=$SDK_DIR \
             "platform-tools" \
             "platforms;android-33" \
@@ -102,16 +106,21 @@ jobs:
             "build-tools;34.0.0" \
             "build-tools;37.0.0"
 
-          # Verifikasi hasil
           echo "=== Verifikasi SDK ==="
-          echo "--- build-tools ---"
           ls -la $SDK_DIR/build-tools/
-          echo "--- platforms ---"
           ls -la $SDK_DIR/platforms/
-          echo "--- platform-tools (head) ---"
-          ls $SDK_DIR/platform-tools/ | head -5
-          echo "--- aidl (yang sebelumnya bikin gagal) ---"
           find $SDK_DIR/build-tools -name aidl -type f
+
+      # FIX #4: Cache Buildozer global dir untuk build berikutnya
+      - name: Cache Buildozer global
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.cache/pip
+          key: buildozer-${{ hashFiles('buildozer.spec') }}-${{ github.run_id }}
+          restore-keys: |
+            buildozer-${{ hashFiles('buildozer.spec') }}-
 
       - name: Install Buildozer & Cython
         run: |
@@ -121,25 +130,34 @@ jobs:
       - name: Build APK
         env:
           BUILDOZER_WARN_ON_ROOT: 0
-        run: buildozer -v android debug
+        run: buildozer -v android debug 2>&1 | tee buildozer_full.log
 
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: kasirwarung-apk
           path: bin/*.apk
           retention-days: 30
 
+      # FIX #5: Upload log lengkap agar bisa diagnosa kalau gagal
+      - name: Upload build log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildozer-log
+          path: buildozer_full.log
+          retention-days: 7
+
       - name: Debug (jika build gagal)
         if: failure()
         continue-on-error: true
         run: |
           SDK_DIR=$HOME/.buildozer/android/platform/android-sdk
-          echo "=== JAVA_HOME ==="; echo "${JAVA_HOME:-TIDAK DI-SET}"
-          echo "=== java -version ==="; java -version 2>&1 || true
-          echo "=== bin/ ==="; ls -la bin/ 2>/dev/null || echo "tidak ada"
-          echo "=== build-tools ==="; ls -la $SDK_DIR/build-tools/ 2>/dev/null || echo "tidak ada"
-          echo "=== platforms ==="; ls -la $SDK_DIR/platforms/ 2>/dev/null || echo "tidak ada"
-          echo "=== platform-tools ==="; ls $SDK_DIR/platform-tools/ 2>/dev/null | head -5 || echo "tidak ada"
-          echo "=== aidl ==="; find $SDK_DIR -name aidl -type f 2>/dev/null || echo "tidak ada"
-          echo "=== NDK ==="; ls $HOME/.buildozer/android/platform/ 2>/dev/null | grep -i ndk || echo "tidak ada"
+          echo "=== bin/ ==="; ls -la bin/ 2>/dev/null || echo "kosong"
+          echo "=== build-tools ==="; ls $SDK_DIR/build-tools/ 2>/dev/null
+          echo "=== platforms ==="; ls $SDK_DIR/platforms/ 2>/dev/null
+          echo "=== NDK ==="; ls $HOME/.buildozer/android/platform/ 2>/dev/null | grep -i ndk
+          echo "=== Python compiled ==="; ls $HOME/.buildozer/android/platform/build-*/dists/ 2>/dev/null || echo "belum ada"
+          echo "=== 50 baris terakhir buildozer ==="
+          tail -50 buildozer_full.log 2>/dev/null || echo "log tidak ada"
