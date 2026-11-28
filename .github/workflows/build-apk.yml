@@ -26,37 +26,62 @@ jobs:
             git zip unzip openjdk-17-jdk python3-pip \
             autoconf libtool pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo5 \
-            cmake libffi-dev libssl-dev
+            cmake libffi-dev libssl-dev expect
 
-      # 👇 STEP 1: Terima lisensi SDK di lokasi Buildozer
-      - name: Pre-create buildozer SDK license files
+      - name: Free disk space
         run: |
-          mkdir -p $HOME/.android
-          touch $HOME/.android/repositories.cfg
-          mkdir -p $HOME/.buildozer/android/platform/android-sdk/licenses
-          cat > $HOME/.buildozer/android/platform/android-sdk/licenses/android-sdk-license <<'EOF'
-          24333f8a63b6825ea9c5514f83c2829b004d1fee
-          84831b9409646a918e30573bab4c9c91346d8abd
-          8933bad161af4178b1185d1a37fbf41ea5269c55
-          d56f5187479451eabf01fb78af6dfcb131a6481e
-          EOF
-          cp $HOME/.buildozer/android/platform/android-sdk/licenses/android-sdk-license \
-             $HOME/.android/licenses/android-sdk-license
-
-      # 👇 STEP 2: Terima lisensi di system SDK (untuk safety)
-      - name: Accept system Android SDK licenses
-        run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get clean
 
       - name: Install Buildozer & Cython
         run: |
           pip install --upgrade pip
           pip install buildozer cython==0.29.33
 
-      - name: Build APK with Buildozer
+      # Pre-create lisensi di lokasi yang dibaca Buildozer
+      - name: Pre-accept Android SDK licenses
+        run: |
+          mkdir -p $HOME/.android/licenses
+          mkdir -p $HOME/.buildozer/android/platform/android-sdk/licenses
+
+          cat > $HOME/.android/licenses/android-sdk-license <<'EOF'
+          8933bad161af4178b1185d1a37fbf41ea5269c55
+          d56f5187479451eabf01fb78af6dfcb131a6481e
+          24333f8a63b6825ea9c5514f83c2829b004d1fee
+          84831b9409646a918e30573bab4c9c91346d8abd
+          EOF
+
+          cat > $HOME/.android/licenses/android-sdk-preview-license <<'EOF'
+          84831b9409646a918e30573bab4c9c91346d8abd
+          EOF
+
+          cat > $HOME/.android/licenses/android-sdk-arm-dbt-license <<'EOF'
+          859f317696f67ef3d7f30a50a5560e7834b43903
+          EOF
+
+          cp $HOME/.android/licenses/* $HOME/.buildozer/android/platform/android-sdk/licenses/
+
+          echo "=== Lisensi terpasang ==="
+          ls -la $HOME/.buildozer/android/platform/android-sdk/licenses/
+
+      # 👇 KUNCI: gunakan expect untuk menjawab prompt Accept? (y/N)
+      - name: Build APK with Buildozer (auto-accept licenses)
         env:
           BUILDOZER_WARN_ON_ROOT: 0
-        run: buildozer android debug
+        run: |
+          expect <<'EOF'
+          set timeout 5400
+          log_user 1
+          spawn buildozer -v android debug
+          expect {
+              "Accept? (y/N):" { send "y\r"; exp_continue }
+              "Do you accept" { send "y\r"; exp_continue }
+              "Please enter 'y'" { send "y\r"; exp_continue }
+              eof
+          }
+          catch wait result
+          exit [lindex $result 3]
+          EOF
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -69,9 +94,11 @@ jobs:
         if: failure()
         continue-on-error: true
         run: |
-          echo "=== Cek bin/ ==="
-          ls -la bin/ 2>/dev/null || echo "bin/ tidak ada"
-          echo "=== Cek lisensi ==="
-          ls -la $HOME/.buildozer/android/platform/android-sdk/licenses/ 2>/dev/null || echo "lisensi tidak ada"
-          echo "=== Cek build-tools ==="
-          ls -la $HOME/.buildozer/android/platform/android-sdk/build-tools/ 2>/dev/null || echo "build-tools tidak ada"
+          echo "=== bin/ ==="
+          ls -la bin/ 2>/dev/null || echo "tidak ada"
+          echo "=== licenses ==="
+          ls -la $HOME/.buildozer/android/platform/android-sdk/licenses/ 2>/dev/null || echo "tidak ada"
+          echo "=== build-tools ==="
+          ls -la $HOME/.buildozer/android/platform/android-sdk/build-tools/ 2>/dev/null || echo "tidak ada"
+          echo "=== tools ==="
+          ls -la $HOME/.buildozer/android/platform/android-sdk/tools/bin/ 2>/dev/null || echo "tidak ada"
